@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: ${{ matrix.compiler }} / ${{ matrix.build_type }}${{ matrix.sanitize == 'ON' && ' + sanitizers' || '' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { compiler: gcc, cxx: g++, build_type: Release, sanitize: OFF }
+          - { compiler: gcc, cxx: g++, build_type: Debug, sanitize: ON }
+          - { compiler: clang, cxx: clang++, build_type: Release, sanitize: OFF }
+          - { compiler: clang, cxx: clang++, build_type: Debug, sanitize: ON }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DJ1939_SANITIZE=${{ matrix.sanitize }}
+      - name: Build
+        run: cmake --build build -j
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
+  vcan-integration:
+    name: SocketCAN integration (vcan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up virtual CAN
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q linux-modules-extra-$(uname -r) can-utils
+          sudo modprobe vcan
+          sudo ip link add vcan0 type vcan
+          sudo ip link set up vcan0
+      - name: Build
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build -j
+      - name: Integration test
+        run: J1939_VCAN=vcan0 ctest --test-dir build -R Vcan --output-on-failure
+      - name: j1939dump smoke test
+        run: |
+          timeout 3 ./build/j1939dump vcan0 > dump.txt &
+          sleep 1
+          cansend vcan0 0CF00400#FFFFFFE02EFFFFFF
+          wait || true
+          cat dump.txt
+          grep -q "engine speed 1500.0 rpm" dump.txt
