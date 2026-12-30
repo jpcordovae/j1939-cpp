@@ -39,17 +39,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Set up virtual CAN
+        # Hosted runner kernels change often; vcan is not always packaged for them.
+        # Try the module first, then the extra-modules package, else skip with a notice.
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q linux-modules-extra-$(uname -r) can-utils
-          sudo modprobe vcan
-          sudo ip link add vcan0 type vcan
-          sudo ip link set up vcan0
+          sudo apt-get install -y -q can-utils
+          if sudo modprobe vcan 2>/dev/null || \
+             { sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" && sudo modprobe vcan; }; then
+            sudo ip link add vcan0 type vcan
+            sudo ip link set up vcan0
+            echo "VCAN=1" >> "$GITHUB_ENV"
+          else
+            echo "::notice::vcan is not available on runner kernel $(uname -r); integration steps skipped"
+            echo "VCAN=0" >> "$GITHUB_ENV"
+          fi
       - name: Build
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build -j
       - name: Integration test
+        if: env.VCAN == '1'
         run: J1939_VCAN=vcan0 ctest --test-dir build -R Vcan --output-on-failure
       - name: j1939dump smoke test
+        if: env.VCAN == '1'
         run: |
           timeout 3 ./build/j1939dump vcan0 > dump.txt &
           sleep 1
