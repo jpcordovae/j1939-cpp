@@ -69,6 +69,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: %s <interface> [own-address]\n", argv[0]);
         return 2;
     }
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);  // line-buffered, so output shows up immediately in pipes and files
     const auto own = static_cast<std::uint8_t>(argc > 2 ? std::strtoul(argv[2], nullptr, 0) : 0xFE);
     try {
         j1939::SocketCan bus(argv[1]);
